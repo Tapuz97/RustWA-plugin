@@ -1,15 +1,18 @@
 """RustWA setup and stdio MCP bridge. Python 3.10+, standard library only."""
 import argparse
+import base64
+import hashlib
 import http.client
 import ipaddress
 import json
 import os
 from pathlib import Path
 import re
+import secrets
+import socket
 import sys
 import tempfile
-import time
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 from account_page import open_accounts
 
 LOCAL = "http://127.0.0.1:18093"
@@ -20,6 +23,14 @@ MAX_RESPONSE = 16 * 1024 * 1024
 
 class RustWAError(Exception):
     """Safe to display without leaking credentials or message contents."""
+
+
+class Unauthorized(RustWAError):
+    """The server no longer accepts this connection's credential."""
+
+
+class MissingEndpoint(RustWAError):
+    """Older RustWA versions may only expose the session endpoint."""
 
 
 def origin(value):
@@ -49,6 +60,16 @@ def origin(value):
     return f"{url.scheme}://{url.netloc}{url.path.rstrip('/')}"
 
 
+def login_url(value):
+    target = origin(value)
+    if not target.endswith("/agent/login"):
+        raise ValueError("The login URL must end in /agent/login.")
+    parsed = urlsplit(target)
+    if parsed.scheme != "https" and parsed.hostname not in ("127.0.0.1", "::1", "localhost"):
+        raise ValueError("Use HTTPS for RustWA sign-in.")
+    return target
+
+
 def key(value):
     if not isinstance(value, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", value):
         raise RustWAError("Enter the 64-character key from RustWA Settings.")
@@ -74,8 +95,12 @@ def request(server, path, token=None, message=None, session=None, version=None):
     try:
         connection.request("POST" if body else "GET", url.path.rstrip("/") + path, body, headers)
         response = connection.getresponse()
-        if response.status in (401, 403):
+        if response.status == 401:
+            raise Unauthorized("Access denied. Sign in again or check the agent key.")
+        if response.status == 403:
             raise RustWAError("Access denied. Check the server and sign in with an active key.")
+        if response.status == 404:
+            raise MissingEndpoint("RustWA does not expose this endpoint. Check the server address.")
         if response.status not in (200, 202):
             raise RustWAError(f"RustWA returned HTTP {response.status}. Check the server address.")
         raw = response.read(MAX_RESPONSE + 1)
@@ -100,6 +125,85 @@ def check(server, token):
     if not result or not all(isinstance(result.get(field), str) for field in ("id", "status")):
         raise RustWAError("RustWA did not return an account status.")
     return result
+
+
+def revoke(account):
+    if not account.get("connection_id"):
+        return
+    server = origin(account["server"])
+    login_url(server + "/agent/login")
+    try:
+        result, _ = request(server, "/agent/login/revoke", account["key"], message={})
+    except Unauthorized:
+        # A previously revoked connection can still be forgotten locally.
+        return
+    if not result or result.get("revoked") is not True:
+        raise RustWAError("RustWA could not revoke this connection.")
+
+
+class BrowserLogin:
+    """Keep the verifier and issued credential local to the plugin process."""
+
+    def __init__(self, url, redirect_uri):
+        self.url = login_url(url)
+        self.server = self.url.removesuffix("/agent/login")
+        self.redirect_uri = redirect_uri
+        self.state = secrets.token_urlsafe(32)
+        self.verifier = secrets.token_urlsafe(48)
+        challenge = hashlib.sha256(self.verifier.encode("ascii")).digest()
+        self.authorize = self.url + "?" + urlencode({
+            "redirect_uri": self.redirect_uri,
+            "state": self.state,
+            "code_challenge": base64.urlsafe_b64encode(challenge).rstrip(b"=").decode("ascii"),
+            "client_name": "RustWA for Codex on " + socket.gethostname()[:25],
+        })
+
+    def exchange(self, code):
+        result, _ = request(self.server, "/agent/login/token", message={
+            "code": code,
+            "code_verifier": self.verifier,
+            "redirect_uri": self.redirect_uri,
+        })
+        if (not result or result.get("token_type") != "Bearer"
+                or not isinstance(result.get("connection_id"), str) or not result["connection_id"]):
+            raise RustWAError("RustWA did not issue a valid connection.")
+        entries = result.get("accounts")
+        if entries is None and "session_id" in result:
+            # Compatibility with a server issuing a single credential per login.
+            entries = [{**result, "id": result["session_id"]}]
+        if not isinstance(entries, list) or not entries:
+            raise RustWAError("This login did not authorize any WhatsApp accounts.")
+        accounts = []
+        ids, tokens = set(), set()
+        try:
+            for item in entries:
+                if (not isinstance(item, dict) or not isinstance(item.get("id"), str)
+                        or not item["id"] or item["id"] in ids
+                        or not isinstance(item.get("allow_send"), bool)):
+                    raise RustWAError("RustWA returned invalid account information.")
+                token = key(item.get("access_token"))
+                if token in tokens:
+                    raise RustWAError("Each account requires its own credential.")
+                ids.add(item["id"])
+                tokens.add(token)
+                accounts.append({"server": self.server, "id": item["id"],
+                                 "connection_id": result["connection_id"], "key": token})
+            for account in accounts:
+                info = check(self.server, account["key"])
+                if info["id"] != account["id"]:
+                    raise RustWAError("RustWA returned an unexpected account.")
+                account["display_name"] = info.get("display_name") or account["id"]
+        except RustWAError:
+            failed = False
+            for account in accounts:
+                try:
+                    revoke(account)
+                except RustWAError:
+                    failed = True
+            if failed:
+                raise RustWAError("Could not verify the account. Check your connections on the RustWA server.") from None
+            raise
+        return accounts
 
 
 def local_key(account):
@@ -190,20 +294,32 @@ def active_connection():
     return config["accounts"][active]
 
 
-def manage_accounts():
-    return open_accounts(accounts, save, check, origin, key)
+def configured_login():
+    saved = accounts()
+    target = os.environ.get("RUSTWA_LOGIN_URL") or saved.get("login_url")
+    if target:
+        return login_url(target)
+    if saved["active"] is not None:
+        server = saved["accounts"][saved["active"]]["server"]
+        if server.startswith("https://"):
+            return server + "/agent/login"
+    return ""
 
 
-def login(server):
-    before = CONFIG.stat().st_mtime_ns if CONFIG.exists() else None
-    url = open_accounts(accounts, save, check, origin, key, initial_server=server)
-    print(f"Open {url} on this computer to sign in.", flush=True)
-    deadline = time.monotonic() + 300
-    while time.monotonic() < deadline:
-        if CONFIG.exists() and CONFIG.stat().st_mtime_ns != before:
-            return
-        time.sleep(0.5)
-    raise RustWAError("Sign-in timed out. Run setup again.")
+def manage_accounts(server="", target="", completion=None):
+    return open_accounts(accounts, save, check, origin, key, initial_server=server,
+                         initial_login=target or configured_login(), begin_login=BrowserLogin,
+                         revoke=revoke, completion=completion, direct=bool(target))
+
+
+def login(server="", target=""):
+    import threading
+    completion = threading.Event()
+    url = manage_accounts(server, target, completion)
+    if not target:
+        print(f"Open {url} on this computer to sign in.", flush=True)
+    if not completion.wait(300):
+        raise RustWAError("Sign-in timed out. Run setup again.")
 
 
 class Bridge:
@@ -235,11 +351,25 @@ class Bridge:
 
 EMPTY = {"type": "object", "additionalProperties": False}
 SETTINGS = {"readTool": "settings.read", "updateTool": "settings.update"}
+LOGIN_FIELD = {"type": "string", "title": "Login URL",
+               "description": "RustWA server sign-in address ending in /agent/login."}
 LOCAL_TOOLS = [
+    {
+        "name": "list_accounts",
+        "title": "List RustWA accounts",
+        "description": "List accounts connected on this computer, with their labels, servers, status and sending permissions.",
+        "inputSchema": EMPTY,
+        "annotations": {"readOnlyHint": True},
+        "outputSchema": {
+            "type": "object",
+            "properties": {"accounts": {"type": "array", "items": {"type": "object"}}},
+            "required": ["accounts"],
+        },
+    },
     {
         "name": "manage_accounts",
         "title": "Manage accounts",
-        "description": "Open the private RustWA sign-in page on this computer to connect, switch or disconnect an account. Enter keys only on that page.",
+        "description": "Open the RustWA account manager on this computer to sign in, switch or disconnect. Enter credentials only in your browser.",
         "inputSchema": EMPTY,
         "annotations": {"readOnlyHint": False, "destructiveHint": False},
     },
@@ -261,25 +391,39 @@ LOCAL_TOOLS = [
     {
         "name": "settings.update",
         "title": "Update RustWA settings",
-        "inputSchema": {"type": "object", "properties": {"set": EMPTY}, "required": ["set"], "additionalProperties": False},
-        "outputSchema": {"type": "object", "properties": {"values": EMPTY}, "required": ["values"]},
+        "inputSchema": {"type": "object", "properties": {"set": {
+            "type": "object", "properties": {"login_url": {"type": "string"}},
+            "additionalProperties": False,
+        }}, "required": ["set"], "additionalProperties": False},
+        "outputSchema": {"type": "object", "properties": {"values": {"type": "object"}}, "required": ["values"]},
     },
 ]
 
 
 def local_action(name, arguments):
-    if name == "settings.update" and arguments == {"set": {}}:
-        return {"content": [], "structuredContent": {"values": {}}}
+    if name == "settings.update":
+        changes = arguments.get("set")
+        if not isinstance(changes, dict) or set(changes) - {"login_url"}:
+            raise RustWAError("Only the RustWA login URL can be changed here.")
+        if "login_url" in changes:
+            value = changes["login_url"]
+            if not isinstance(value, str):
+                raise RustWAError("Enter a valid RustWA login URL.")
+            config = accounts()
+            config["login_url"] = login_url(value) if value else ""
+            save(config)
+        return {"content": [], "structuredContent": {"values": {"login_url": configured_login()}}}
     if arguments:
         raise RustWAError("Use the local account page to change your connection.")
     if name == "settings.read":
         return {"content": [], "structuredContent": {
-            "schema": {"type": "object", "properties": {}},
-            "values": {},
+            "schema": {"type": "object", "properties": {"login_url": LOGIN_FIELD}},
+            "values": {"login_url": configured_login()},
             "layout": [{
                 "kind": "group",
                 "title": "RustWA accounts",
-                "items": [{"kind": "tool", "tool": "manage_accounts",
+                "items": [{"kind": "property", "property": "login_url"},
+                          {"kind": "tool", "tool": "manage_accounts",
                            "description": "Connect a server, switch accounts or sign out on this computer."}],
             }],
         }}
@@ -289,55 +433,148 @@ def local_action(name, arguments):
     raise RustWAError("Unknown local action.")
 
 
+SELECTORS = {
+    "account": {"type": "string", "description": "Session ID from list_accounts."},
+    "server": {"type": "string", "description": "Saved server base URL from list_accounts."},
+    "connection_id": {"type": "string", "description": "Connection ID for shared account names."},
+}
+REMOTE_TOOLS = {"get_session", "list_chats", "list_messages", "send_message"}
+
+
+def select_account(config, arguments):
+    selectors = {field: arguments.pop(field) for field in SELECTORS if field in arguments}
+    if not selectors:
+        if config["active"] is None:
+            raise RustWAError("Use Manage accounts to sign in or select an account.")
+        return config["accounts"][config["active"]]
+    if any(not isinstance(value, str) or not value for value in selectors.values()):
+        raise RustWAError("Use an account from list_accounts.")
+    if "account" in selectors:
+        selectors["id"] = selectors.pop("account")
+    matches = [item for item in config["accounts"]
+               if all(item.get(field, "manual" if field == "connection_id" else None) == value
+                      for field, value in selectors.items())]
+    if len(matches) != 1:
+        raise RustWAError("Select one saved connection using account, server and connection_id from list_accounts.")
+    return matches[0]
+
+
+def list_accounts(config):
+    rows = []
+    for index, item in enumerate(config["accounts"]):
+        row = {"id": item["id"], "server": item["server"], "active": index == config["active"],
+               "status": "unavailable", "allow_send": False}
+        row["connection_id"] = item.get("connection_id", "manual")
+        try:
+            server = origin(item["server"])
+            token = local_key(item["local_session"]) if item.get("local_session") else item["key"]
+            try:
+                result, _ = request(server, "/agent/api/v1/accounts", token)
+                info = next((account for account in result["accounts"] if account["id"] == item["id"]), None)
+            except (MissingEndpoint, Unauthorized):
+                info = check(server, token)
+            if info and info["id"] == item["id"]:
+                row["status"] = info["status"]
+                row["display_name"] = info.get("display_name", item["id"])
+                row["allow_send"] = info.get("allow_send") is True
+        except (RustWAError, ValueError, KeyError, TypeError):
+            pass
+        rows.append(row)
+    return {"content": [], "structuredContent": {"accounts": rows}}
+
+
 class Plugin:
     def __init__(self, fixed=None):
         self.fixed = fixed
-        self.config = self.bridge = self.initialize = None
+        self.initialize = None
+        self.active = None
+        self.connections = []
 
-    def remote(self):
-        config = self.fixed or active_connection()
-        if not config:
-            raise RustWAError("Use Manage accounts to sign in to RustWA on this computer.")
-        if self.bridge is None or config != self.config:
+    def account_config(self):
+        if self.fixed:
+            account = {**self.fixed, "server": LOCAL, "id": self.fixed["local_session"]}
+            return {"accounts": [account], "active": 0}
+        if CONFIG.exists() and "local_session" in (local := load()):
+            account = {**local, "server": LOCAL, "id": local["local_session"]}
+            return {"accounts": [account], "active": 0}
+        return accounts()
+
+    def remote(self, config):
+        for account, bridge in self.connections:
+            if account == config:
+                return bridge
+        if self.initialize:
             bridge = Bridge(config)
             initial = bridge.forward(self.initialize)
             if not initial or "result" not in initial:
                 raise RustWAError("RustWA could not start an MCP session. Check your connection.")
             bridge.forward({"jsonrpc": "2.0", "method": "notifications/initialized"})
-            self.bridge, self.config = bridge, config
-        return self.bridge
+            self.connections.append((config, bridge))
+            return bridge
+        raise RustWAError("Start a new RustWA session first.")
+
+    def tools(self, config, message):
+        tools = {}
+        for account in config["accounts"]:
+            try:
+                result = self.remote(account).forward(message)["result"]
+                for tool in result["tools"]:
+                    name = tool["name"]
+                    if name not in REMOTE_TOOLS or name in tools:
+                        continue
+                    schema = tool["inputSchema"]
+                    schema["properties"] = {**schema.get("properties", {}), **SELECTORS}
+                    tool["description"] += " Choose an account from list_accounts or omit selectors to use the active account."
+                    tools[name] = tool
+            except (RustWAError, KeyError, TypeError, ValueError):
+                # Sign-in remains available when the server is offline or the key expired.
+                continue
+        return {"tools": [*LOCAL_TOOLS, *tools.values()]}
+
+    def call(self, config, message):
+        params = message["params"]
+        name = params.get("name")
+        arguments = dict(params.get("arguments", {}))
+        if name == "list_accounts":
+            if arguments:
+                raise RustWAError("list_accounts takes no arguments.")
+            return list_accounts(config)
+        if name not in REMOTE_TOOLS:
+            return local_action(name, arguments)
+        explicit = any(field in arguments for field in SELECTORS)
+        account = select_account(config, arguments)
+        if not explicit and self.active is not None and account != self.active and name != "get_session":
+            raise RustWAError("The active account changed. Check get_session before continuing.")
+        bridge = self.remote(account)
+        if name == "send_message":
+            allowed = bridge.forward({"jsonrpc": "2.0", "id": "send-permission", "method": "tools/list", "params": {}})
+            if not any(tool.get("name") == name for tool in allowed["result"]["tools"]):
+                raise RustWAError("Sending is disabled for the selected connection.")
+        result = bridge.forward({**message, "params": {**params, "arguments": arguments}})
+        if not result or "result" not in result:
+            raise RustWAError("RustWA could not complete the request.")
+        if not explicit and not result["result"].get("isError"):
+            self.active = account
+        return result["result"]
 
     def handle(self, message):
         method = message.get("method")
-        params = message.get("params", {})
         if method == "initialize":
             self.initialize = message
             return {
                 "protocolVersion": "2025-11-25",
-                "serverInfo": {"name": "RustWA", "version": "0.2.1"},
+                "serverInfo": {"name": "RustWA", "version": "0.3.0"},
                 "capabilities": {"tools": {}, "experimental": {"openai/settings": SETTINGS}},
             }
         if method == "ping":
             return {}
-        if method == "tools/list":
-            tools = list(LOCAL_TOOLS)
-            try:
-                result = self.remote().forward(message)["result"]
-                tools.extend(result["tools"])
-            except RustWAError:
-                # Sign-in remains available when the server is offline or the key expired.
-                self.bridge = None
-            return {"tools": tools}
-        if method == "tools/call":
-            name = params.get("name")
-            if name in {tool["name"] for tool in LOCAL_TOOLS}:
-                return local_action(name, params.get("arguments", {}))
-            if self.config and self.config != (self.fixed or active_connection()) and name != "get_session":
-                raise RustWAError("The active account changed. Check get_session before continuing.")
-            result = self.remote().forward(message)
-            if not result or "result" not in result:
-                raise RustWAError("RustWA could not complete the request.")
-            return result["result"]
+        if method in ("tools/list", "tools/call"):
+            config = self.account_config()
+            self.connections = [(account, bridge) for account, bridge in self.connections
+                                if account in config["accounts"]]
+            if method == "tools/list":
+                return self.tools(config, message)
+            return self.call(config, message)
         if method == "notifications/initialized":
             return None
         raise RustWAError("Unsupported MCP method.")
@@ -367,15 +604,26 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     setup = commands.add_parser("setup")
-    target = setup.add_mutually_exclusive_group(required=True)
+    target = setup.add_mutually_exclusive_group()
     target.add_argument("--server", type=origin)
+    target.add_argument("--login-url", type=login_url)
     target.add_argument("--local-session", help="Trust the RustWA administrator API on this computer only.")
-    commands.add_parser("serve").add_argument("--local-session")
+    serve_command = commands.add_parser("serve")
+    serve_command.add_argument("--local-session")
+    serve_command.add_argument("--login-url", type=login_url)
     commands.add_parser("logout")
     args = parser.parse_args()
     if args.command == "logout":
+        config = accounts()
+        for account in list(config["accounts"]):
+            revoke(account)
+            config["accounts"].remove(account)
+            config["active"] = None
+            save(config)
         CONFIG.unlink(missing_ok=True)
     elif args.command == "serve":
+        if args.login_url:
+            os.environ["RUSTWA_LOGIN_URL"] = args.login_url
         serve({"local_session": args.local_session} if args.local_session else None)
     elif args.local_session:
         info = check(LOCAL, local_key(args.local_session))
@@ -384,7 +632,8 @@ def main():
         save({"local_session": args.local_session})
         print("Local RustWA account connected.")
     else:
-        login(args.server)
+        target = args.login_url or (os.environ.get("RUSTWA_LOGIN_URL") if not args.server else "")
+        login(args.server or "", target or "")
         print("RustWA connected.")
 
 

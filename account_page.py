@@ -1,6 +1,7 @@
 """Private, short-lived account management page for the local RustWA plugin."""
 import base64
 import json
+import re
 import secrets
 import threading
 import time
@@ -8,7 +9,7 @@ import webbrowser
 from html import escape
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, urlsplit
 
 
 STYLE = """
@@ -62,6 +63,8 @@ button:hover { border-color: var(--muted); }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 label { display: block; font-weight: 550; font-size: .9rem; margin: 1rem 0 .35rem; }
 input { width: 100%; }
+details { margin-top: 1.5rem; }
+summary { cursor: pointer; color: var(--muted); }
 .connect { margin-top: 1.25rem; color: white; background: #b53821; border-color: #b53821; }
 .connect:hover { background: #9e2f1b; }
 @media (max-width: 460px) {
@@ -73,17 +76,24 @@ input { width: 100%; }
 
 
 def _identity(account):
-    return json.dumps([account["server"], account["id"]])
+    identity = [account["server"], account["id"]]
+    if account.get("connection_id"):
+        identity.append(account["connection_id"])
+    return json.dumps(identity)
 
 
 def _account_row(account, active):
-    name = escape(account["id"])
+    name = escape(account.get("display_name") or account["id"])
+    if name != escape(account["id"]):
+        name += f" ({escape(account['id'])})"
     server = escape(account["server"])
+    connection = account.get("connection_id")
+    label = f" · {escape(connection[:8])}" if connection else " · Manual key"
     action = ('<span class="active">Active</span>' if active else
               '<button name="action" value="activate">Use account</button>')
     return f"""
         <article>
-            <div><strong>{name}</strong><small>{server}</small></div>
+            <div><strong>{name}</strong><small>{server}{label}</small></div>
             <form class="buttons" method="post">
                 <input type="hidden" name="account" value="{escape(_identity(account))}">
                 {action}
@@ -92,7 +102,7 @@ def _account_row(account, active):
         </article>"""
 
 
-def _page(config, server, status, error, closed):
+def _page(config, server, login_url, status, error, closed):
     logo = base64.b64encode(Path(__file__).with_name("assets").joinpath("rustwa-mark.svg").read_bytes()).decode()
     rows = "".join(_account_row(account, i == config["active"])
                    for i, account in enumerate(config["accounts"]))
@@ -109,7 +119,16 @@ def _page(config, server, status, error, closed):
         <h2>Connected accounts</h2>
         {rows or '<p>No accounts connected on this computer.</p>'}
         <h2>{heading}</h2>
-        <p>Copy the server address and key from RustWA Settings → Accounts → Agent key.</p>
+        <p>Sign in on your RustWA server and approve this computer.</p>
+        <form method="post" autocomplete="off">
+            <label for="login-url">Login URL</label>
+            <input id="login-url" name="login_url" value="{escape(login_url)}"
+                   placeholder="https://rustwa.example.org/agent/login"
+                   spellcheck="false" autocapitalize="none" maxlength="512" required>
+            <button class="connect" name="action" value="login">Login</button>
+        </form>
+        <details {'open' if server else ''}>
+        <summary>Connect with an existing agent key</summary>
         <form method="post" autocomplete="off">
             <label for="server">Server address</label>
             <input id="server" name="server" value="{escape(server)}" placeholder="https://rustwa.example.org"
@@ -118,7 +137,7 @@ def _page(config, server, status, error, closed):
             <input id="key" name="key" type="password" placeholder="64-character key"
                    minlength="64" maxlength="64" autocomplete="off" required>
             <button class="connect" name="action" value="connect">Connect</button>
-        </form>"""
+        </form></details>"""
     if closed:
         content = "<h1>RustWA</h1><p>Account management has ended. Close this window.</p>"
     return f"""<!doctype html>
@@ -128,13 +147,35 @@ def _page(config, server, status, error, closed):
         <body><main>{content}</main></body></html>""".encode()
 
 
-def open_accounts(load, save, check, origin, key, initial_server=""):
+def open_accounts(load, save, check, origin, key, initial_server="", *,
+                  initial_login="", begin_login=None, revoke=None, completion=None, direct=False):
     """Open the local sign-in form without blocking MCP requests."""
     if initial_server:
         initial_server = origin(initial_server)
     path = "/" + secrets.token_urlsafe(32)
     closed = threading.Event()
     deadline = time.monotonic() + 300
+
+    pending = None
+
+    def connect(entries):
+        config = load()
+        accounts = config["accounts"]
+        for account in entries:
+            match = next((i for i, item in enumerate(accounts)
+                          if _identity(item) == _identity(account)), None)
+            if match is None:
+                match = len(accounts)
+                accounts.append(account)
+            else:
+                accounts[match] = account
+            if config["active"] is None or not account.get("connection_id"):
+                config["active"] = match
+        if entries[0].get("connection_id"):
+            config["login_url"] = entries[0]["server"] + "/agent/login"
+        save(config)
+        if completion:
+            completion.set()
 
     class Accounts(BaseHTTPRequestHandler):
         timeout = 8
@@ -149,7 +190,7 @@ def open_accounts(load, save, check, origin, key, initial_server=""):
         def page(self, status="", error=""):
             try:
                 config = load()
-                content = _page(config, initial_server, status, error, closed.is_set())
+                content = _page(config, initial_server, initial_login, status, error, closed.is_set())
             except Exception:
                 self.send_error(500, "Could not open local RustWA accounts.")
                 return
@@ -166,12 +207,53 @@ def open_accounts(load, save, check, origin, key, initial_server=""):
             self.wfile.write(content)
 
         def do_GET(self):
+            if urlsplit(self.path).path == "/callback":
+                self.callback()
+                return
             if not self.allowed():
                 self.send_error(404)
                 return
             self.page()
 
+        def callback(self):
+            nonlocal pending
+            if (self.headers.get_all("Host") != [host] or not pending
+                    or time.monotonic() >= deadline or len(self.path) > 2048):
+                self.send_error(403)
+                return
+            try:
+                fields = parse_qs(urlsplit(self.path).query, strict_parsing=True, max_num_fields=2)
+                state, = fields["state"]
+                if not state.isascii() or not secrets.compare_digest(state, pending.state):
+                    raise ValueError
+                if fields.keys() == {"error", "state"} and fields["error"] == ["access_denied"]:
+                    pending = None
+                    self.page(error="Sign-in was cancelled.")
+                    return
+                code, = fields["code"]
+                if not re.fullmatch(r"[A-Za-z0-9_-]{1,256}", code):
+                    raise ValueError
+            except (ValueError, KeyError):
+                self.send_error(403)
+                return
+            attempt, pending = pending, None
+            try:
+                entries = attempt.exchange(code)
+                try:
+                    connect(entries)
+                except Exception:
+                    for account in entries:
+                        revoke(account)
+                    raise
+            except Exception:
+                self.page(error="Sign-in failed. Start a new login from the account manager.")
+                return
+            count = len(entries)
+            status = "Account connected." if count == 1 else f"{count} accounts connected."
+            self.page(status=status + " You can return to Codex.")
+
         def do_POST(self):
+            nonlocal pending, initial_login
             if (not self.allowed() or self.headers.get_all("Origin") != [f"http://{host}"]
                     or self.headers.get_content_type() != "application/x-www-form-urlencoded"
                     or self.headers.get("Transfer-Encoding")):
@@ -194,23 +276,22 @@ def open_accounts(load, save, check, origin, key, initial_server=""):
                     closed.set()
                     self.page()
                     return
+                if action == "login":
+                    pending = begin_login(fields["login_url"][0], callback_url)
+                    initial_login = pending.url
+                    threading.Thread(target=webbrowser.open, args=(pending.authorize,), daemon=True).start()
+                    self.page(status="Complete sign-in in the new browser tab.")
+                    return
                 config = load()
                 accounts = config["accounts"]
                 if action == "connect":
                     server = origin(fields["server"][0].strip())
                     token = key(fields["key"][0].strip())
                     info = check(server, token)
-                    account = {"server": server, "key": token, "id": info["id"]}
-                    match = next((i for i, item in enumerate(accounts)
-                                  if item["server"] == server and item["id"] == info["id"]), None)
-                    if match is None:
-                        match = len(accounts)
-                        accounts.append(account)
-                    else:
-                        accounts[match] = account
-                    config["active"] = match
-                    status = "Account connected."
-                elif action in ("activate", "disconnect"):
+                    connect([{"server": server, "key": token, "id": info["id"]}])
+                    self.page(status="Account connected.")
+                    return
+                if action in ("activate", "disconnect"):
                     index = next((i for i, account in enumerate(accounts)
                                   if _identity(account) == fields["account"][0]), None)
                     if index is None:
@@ -220,6 +301,8 @@ def open_accounts(load, save, check, origin, key, initial_server=""):
                         config["active"] = index
                         status = "Active account changed."
                     else:
+                        if revoke:
+                            revoke(accounts[index])
                         accounts.pop(index)
                         if config["active"] == index:
                             config["active"] = None
@@ -230,10 +313,10 @@ def open_accounts(load, save, check, origin, key, initial_server=""):
                     raise ValueError
                 save(config)
             except (ValueError, KeyError, IndexError):
-                self.page(error="Check the server address and key, then try again.")
+                self.page(error="Check the login URL or manual connection details and try again.")
                 return
             except Exception:
-                self.page(error="Could not update the connection. Check the server and key.")
+                self.page(error="Could not update the connection. Check the server and try again.")
                 return
             self.page(status=status)
 
@@ -241,6 +324,9 @@ def open_accounts(load, save, check, origin, key, initial_server=""):
     listener.timeout = 0.5
     host = f"127.0.0.1:{listener.server_port}"
     url = f"http://{host}{path}"
+    callback_url = f"http://{host}/callback"
+    if direct:
+        pending = begin_login(initial_login, callback_url)
 
     def serve():
         with listener:
@@ -248,5 +334,6 @@ def open_accounts(load, save, check, origin, key, initial_server=""):
                 listener.handle_request()
 
     threading.Thread(target=serve, daemon=True).start()
-    threading.Thread(target=webbrowser.open, args=(url,), daemon=True).start()
+    destination = pending.authorize if direct else url
+    threading.Thread(target=webbrowser.open, args=(destination,), daemon=True).start()
     return url
