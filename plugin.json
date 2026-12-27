@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "rustwa",
-  "version": "0.3.1",
+  "version": "0.3.3",
   "description": "Connect Codex to WhatsApp accounts on a self-hosted RustWA server.",
   "author": {
     "name": "RustWA"
@@ -24,7 +24,7 @@
         "brandColor": "#CE422B",
         "logo": "./assets/rustwa-mark.svg",
         "composerIcon": "./assets/rustwa-mark.svg",
-        "defaultPrompt": "Open RustWA account settings on this computer."
+        "defaultPrompt": "Log in to RustWA using the configured server."
       }
     }
   }

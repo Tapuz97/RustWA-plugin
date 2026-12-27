@@ -22,9 +22,13 @@ Check that the last command reports `enabled: true` and a stdio command running 
 
 ## Sign in
 
-In the installed plugin choose **Manage accounts**, or ask Codex to open RustWA account settings. Enter the **Login URL** supplied by your server owner, choose **Login**, and approve the connection on the server's sign-in page. One login can authorize several WhatsApp accounts. RustWA issues a separate credential for each account. Your password stays on the server's login page.
+Choose **Login** in **Plugin settings → RustWA** or ask Codex to sign in to RustWA. If the plugin already has a **Login URL**, it opens the server’s sign-in page directly. Otherwise, it opens the local account manager. Enter the URL supplied by your server owner and choose **Login**.
 
-The URL must end in `/agent/login`. Include the deployment prefix when present. Set `RUSTWA_LOGIN_URL` to prefill the form or run one of these commands from the plugin directory to open the server login directly.
+You can also open **Manage accounts** in plugin settings at any time to enter a different URL or manage existing connections.
+
+Sign in on the server and approve the accounts you want to connect. One login can authorize several WhatsApp accounts. RustWA issues a separate credential for each account. Your password stays on the server's login page.
+
+The URL must end in `/agent/login`. Include the deployment prefix when present. You can also set `RUSTWA_LOGIN_URL` or run one of these commands from the plugin directory to open the server login directly.
 
 ```sh
 python3 client.py setup --login-url https://example.org/agent/login
@@ -39,7 +43,7 @@ Use `list_chats` and `list_messages` to read conversations. Use `send_message` o
 
 ## Connect with an existing agent key
 
-For older servers, choose **Connect with an existing agent key** or use the manual setup command with the server's base URL.
+For older servers, open **Manage accounts** and choose **Connect with an existing agent key**, or run the manual setup command with the server's base URL.
 
 ```sh
 python3 client.py setup --server https://example.org/rustwa
@@ -66,4 +70,4 @@ codex mcp add rustwa-agent -- python3 "$PWD/client.py" serve
 
 ## Disconnect
 
-Choose **Disconnect** on an account to revoke its browser-issued credential and forget it locally. Other accounts from the same login remain connected. For a manual key, disconnecting removes the local copy. Revoke the manual key in RustWA to cut off access on all devices that use it. Run `python3 client.py logout` to disconnect all accounts on this computer. The trusted local mode reads the current key on each request.
+Open **Manage accounts** to switch the active account or disconnect a saved connection. Choose **Disconnect** on an account to revoke its browser-issued credential and forget it locally. Other accounts from the same login remain connected. For a manual key, disconnecting removes the local copy. Revoke the manual key in RustWA to cut off access on all devices that use it. Run `python3 client.py logout` to disconnect all accounts on this computer. The trusted local mode reads the current key on each request.

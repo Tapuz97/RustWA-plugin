@@ -369,9 +369,16 @@ LOCAL_TOOLS = [
         },
     },
     {
+        "name": "login",
+        "title": "Login",
+        "description": "Open the configured RustWA sign-in page, or the account manager if no login URL is available.",
+        "inputSchema": EMPTY,
+        "annotations": {"readOnlyHint": False, "destructiveHint": False},
+    },
+    {
         "name": "manage_accounts",
         "title": "Manage accounts",
-        "description": "Open the RustWA account manager on this computer to sign in, switch or disconnect. Enter credentials only in your browser.",
+        "description": "Open the local manager to connect, switch or disconnect accounts.",
         "inputSchema": EMPTY,
         "annotations": {"readOnlyHint": False, "destructiveHint": False},
     },
@@ -425,13 +432,21 @@ def local_action(name, arguments):
                 "kind": "group",
                 "title": "RustWA accounts",
                 "items": [{"kind": "property", "property": "login_url"},
+                          {"kind": "tool", "tool": "login",
+                           "description": "Sign in to the configured server in your browser."},
                           {"kind": "tool", "tool": "manage_accounts",
-                           "description": "Connect a server, switch accounts or sign out on this computer."}],
+                           "description": "Add a server, switch accounts or disconnect."}],
             }],
         }}
+    if name == "login":
+        target = configured_login()
+        manage_accounts(target=target)
+        if not target:
+            return {"content": [{"type": "text", "text": "Enter your server's Login URL on the RustWA account page and choose Login."}]}
+        return {"content": [{"type": "text", "text": "Sign in to RustWA in your browser and approve the accounts you want to connect."}]}
     if name == "manage_accounts":
         manage_accounts()
-        return {"content": [{"type": "text", "text": "The RustWA account page is open in your browser. Use it to sign in or manage accounts."}]}
+        return {"content": [{"type": "text", "text": "The RustWA account page is open in your browser. Use it to connect, switch or disconnect accounts."}]}
     raise RustWAError("Unknown local action.")
 
 
@@ -574,7 +589,7 @@ class Plugin:
             self.initialize = message
             return {
                 "protocolVersion": "2025-11-25",
-                "serverInfo": {"name": "RustWA", "version": "0.3.1"},
+                "serverInfo": {"name": "RustWA", "version": "0.3.3"},
                 "capabilities": {"tools": {}, "experimental": {"openai/settings": SETTINGS}},
             }
         if method == "ping":
@@ -583,7 +598,7 @@ class Plugin:
             return {"tools": [*LOCAL_TOOLS, *remote_tools()]}
         if method == "tools/call":
             name = message["params"]["name"]
-            if name in ("settings.read", "settings.update", "manage_accounts"):
+            if name in ("settings.read", "settings.update", "login", "manage_accounts"):
                 return local_action(name, message["params"].get("arguments", {}))
             config = self.account_config()
             self.connections = [(account, bridge) for account, bridge in self.connections
@@ -646,7 +661,7 @@ def main():
         save({"local_session": args.local_session})
         print("Local RustWA account connected.")
     else:
-        target = args.login_url or (os.environ.get("RUSTWA_LOGIN_URL") if not args.server else "")
+        target = args.login_url or (configured_login() if not args.server else "")
         login(args.server or "", target or "")
         print("RustWA connected.")
 

@@ -3,7 +3,7 @@ name: rustwa
 description: Check a linked RustWA account, read recorded WhatsApp chats, draft replies, or send explicitly authorized messages through the RustWA MCP tools.
 ---
 
-Use the RustWA MCP tools on the connected computer. For setup or an expired key, use the rustwa-setup skill. Keep credentials out of chat.
+Use the RustWA MCP tools on the connected computer. For sign-in or an expired connection, use the rustwa-setup skill and call `login` with no arguments. If no URL is configured, `login` opens the local account manager for URL entry. Use `manage_accounts` to change the login URL, switch accounts or disconnect. Keep credentials out of chat.
 
 1. Call `list_accounts` to identify the available accounts and their send permissions. Use `get_session` to verify the selected session. Pass the selected `account` (ID) and `server` to each subsequent tool. For duplicate connections include `connection_id`. If the user requests a specific account and the match is ambiguous, ask which one to use. Omit selectors only for the active account.
 2. Use `list_chats` to resolve the requested conversation. Ask the user to disambiguate recipients when needed.

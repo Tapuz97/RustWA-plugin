@@ -157,6 +157,7 @@ def open_accounts(load, save, check, origin, key, initial_server="", *,
     deadline = time.monotonic() + 300
 
     pending = None
+    notice = ""
 
     def connect(entries):
         config = load()
@@ -213,10 +214,10 @@ def open_accounts(load, save, check, origin, key, initial_server="", *,
             if not self.allowed():
                 self.send_error(404)
                 return
-            self.page()
+            self.page(status=notice)
 
         def callback(self):
-            nonlocal pending
+            nonlocal pending, notice
             if (self.headers.get_all("Host") != [host] or not pending
                     or time.monotonic() >= deadline or len(self.path) > 2048):
                 self.send_error(403)
@@ -246,14 +247,21 @@ def open_accounts(load, save, check, origin, key, initial_server="", *,
                         revoke(account)
                     raise
             except Exception:
-                self.page(error="Sign-in failed. Start a new login from the account manager.")
+                self.page(error="Sign-in failed. Start a new login in RustWA.")
                 return
             count = len(entries)
             status = "Account connected." if count == 1 else f"{count} accounts connected."
-            self.page(status=status + " You can return to Codex.")
+            # A refresh should display the result without replaying the one-use callback.
+            notice = status + " You can return to Codex."
+            self.send_response(303)
+            self.send_header("Location", path)
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
 
         def do_POST(self):
-            nonlocal pending, initial_login
+            nonlocal pending, initial_login, notice
             if (not self.allowed() or self.headers.get_all("Origin") != [f"http://{host}"]
                     or self.headers.get_content_type() != "application/x-www-form-urlencoded"
                     or self.headers.get("Transfer-Encoding")):
@@ -272,6 +280,7 @@ def open_accounts(load, save, check, origin, key, initial_server="", *,
                 if any(len(items) != 1 for items in fields.values()):
                     raise ValueError
                 action = fields["action"][0]
+                notice = ""
                 if action == "close":
                     closed.set()
                     self.page()

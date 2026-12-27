@@ -1,9 +1,12 @@
 import json
 import tempfile
+import threading
 import unittest
 from contextlib import ExitStack
 from pathlib import Path
 from unittest.mock import patch
+from urllib.parse import parse_qs, urlencode, urlsplit
+from urllib.request import urlopen
 
 import client
 
@@ -49,15 +52,66 @@ class PluginTests(unittest.TestCase):
         tools = self.plugin.handle({"method": "tools/list", "params": {}})["tools"]
         names = {tool["name"] for tool in tools}
         self.assertEqual(names, {"list_accounts", "get_session", "list_chats", "list_messages",
-                                 "send_message", "manage_accounts", "settings.read", "settings.update"})
+                                 "send_message", "login", "manage_accounts", "settings.read", "settings.update"})
         settings = self.initialized["capabilities"]["experimental"]["openai/settings"]
         initial = self.call(settings["readTool"], {})["structuredContent"]
         self.assertEqual(initial["values"]["login_url"], SERVER + "/agent/login")
-        self.assertEqual(initial["layout"][0]["items"][1]["tool"], "manage_accounts")
+        self.assertEqual([item["tool"] for item in initial["layout"][0]["items"] if item["kind"] == "tool"],
+                         ["login", "manage_accounts"])
         url = "https://example.org/agent/login"
         self.call(settings["updateTool"], {"set": {"login_url": url}})
         self.assertEqual(self.call(settings["readTool"], {})["structuredContent"]["values"]["login_url"], url)
         self.assertEqual(client.accounts()["accounts"][0]["id"], "support")
+
+    def browser_destination(self, tool):
+        opened = threading.Event()
+        with patch("webbrowser.open", side_effect=lambda _: opened.set()) as browser:
+            self.call(tool, {})
+            self.assertTrue(opened.wait(2), f"{tool} did not open a browser")
+            browser.assert_called_once()
+            return urlsplit(browser.call_args.args[0])
+
+    def test_login_opens_saved_server_directly(self):
+        url = SERVER + "/agent/login"
+        self.call("settings.update", {"set": {"login_url": url}})
+        destination = self.browser_destination("login")
+        self.assertEqual(destination._replace(query="").geturl(), url)
+        params = parse_qs(destination.query)
+        self.assertRegex(params["redirect_uri"][0], r"^http://127\.0\.0\.1:\d+/callback$")
+        self.assertIn("state", params)
+        self.assertIn("code_challenge", params)
+
+    def test_successful_login_refresh_does_not_replay_callback(self):
+        self.call("settings.update", {"set": {"login_url": SERVER + "/agent/login"}})
+        params = parse_qs(self.browser_destination("login").query)
+        callback = params["redirect_uri"][0] + "?" + urlencode({"state": params["state"][0], "code": "test"})
+        entry = {"id": "support", "server": SERVER, "connection_id": "example"}
+        with patch.object(client.BrowserLogin, "exchange", return_value=[entry]) as exchange:
+            with urlopen(callback, timeout=2) as response:
+                result_url = response.geturl()
+                self.assertNotIn("code=", result_url)
+                self.assertIn(b"Account connected.", response.read())
+            with urlopen(result_url, timeout=2) as response:
+                self.assertIn(b"Account connected.", response.read())
+            exchange.assert_called_once_with("test")
+        self.assertEqual(client.accounts()["accounts"], [entry])
+
+    def test_login_without_url_opens_account_manager(self):
+        destination = self.browser_destination("login")
+        self.assertEqual(destination.hostname, "127.0.0.1")
+        with urlopen(destination.geturl(), timeout=2) as response:
+            page = response.read()
+            self.assertIn(b'name="login_url" value=""', page)
+            self.assertIn(b'Connect with an existing agent key', page)
+
+    def test_manage_accounts_remains_separate_from_login(self):
+        self.call("settings.update", {"set": {"login_url": SERVER + "/agent/login"}})
+        destination = self.browser_destination("manage_accounts")
+        self.assertEqual(destination.hostname, "127.0.0.1")
+        with urlopen(destination.geturl(), timeout=2) as response:
+            page = response.read()
+            self.assertIn(b'name="login_url" value="' + (SERVER + "/agent/login").encode(), page)
+            self.assertIn(b'Connect with an existing agent key', page)
 
     def test_read_only_account_blocks_send_before_forwarding(self):
         client.save({"accounts": [{"id": "support", "server": SERVER}], "active": 0})
