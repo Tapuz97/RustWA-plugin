@@ -1,6 +1,24 @@
-# RustWA for Codex
+# RustWA plugin for Codex
 
-The plugin connects a local Codex executor to a self-hosted RustWA server. It stores multiple connections and uses one active account at a time. It requires Python 3.10 or later available as `python3`.
+Use this plugin to read WhatsApp conversations, draft replies and send authorized messages through a self-hosted [RustWA server and dashboard](https://github.com/Tapuz97/RustWA). You can connect multiple accounts and select one for each request.
+
+## Set up the server
+
+If someone already hosts RustWA for you, ask them for the login URL. If you host it yourself, follow the [server setup](https://github.com/Tapuz97/RustWA#quick-start), [link a WhatsApp account](https://github.com/Tapuz97/RustWA#link-a-whatsapp-account) and [configure plugin access](https://github.com/Tapuz97/RustWA#account-keys-and-the-rustwa-plugin). In the dashboard, open **Settings → Deployment → Plugin logins** to assign accounts and choose which can send messages.
+
+## Install
+
+On the computer running Codex, install Git, the Codex CLI and Python 3.10 or later available as `python3`. Clone the plugin into a directory you plan to keep, since Codex uses it as the local marketplace source.
+
+```sh
+git clone https://github.com/Tapuz97/RustWA-plugin.git
+cd RustWA-plugin
+codex plugin marketplace add .
+codex plugin add rustwa@rustwa-local
+codex mcp get rustwa
+```
+
+Check that the last command reports `enabled: true` and a stdio command running `client.py serve`. For a cloud assistant using a connected computer, install the plugin on that computer and keep it online with access to the RustWA server.
 
 ## Sign in
 
@@ -13,6 +31,14 @@ python3 client.py setup --login-url https://example.org/agent/login
 python3 client.py setup --login-url https://example.org/rustwa/agent/login
 ```
 
+## Verify the connection
+
+Start a new task with RustWA selected and ask Codex to list your connected accounts and check the active account's status. The `list_accounts` tool returns the account ID, server, connection status and send permission. Check that `get_session` reports `connected` for the intended account. Both checks are read-only.
+
+Use `list_chats` and `list_messages` to read conversations. Use `send_message` only when the account allows sending and you have authorized the recipient and text. Pass `account` and `server` to select a specific account, or include `connection_id` to distinguish duplicate connections. Omitting the selectors uses the active account. A scoped call leaves the active account selected.
+
+## Connect with an existing agent key
+
 For older servers, choose **Connect with an existing agent key** or use the manual setup command with the server's base URL.
 
 ```sh
@@ -20,22 +46,9 @@ python3 client.py setup --server https://example.org/rustwa
 python3 client.py setup --server http://100.64.0.10:18095
 ```
 
-Use HTTPS for DNS names. For a private Tailscale endpoint, use the server's Tailscale IPv4 address and the agent port. Both devices must be in the tailnet and allowed to connect. The server URL may include a base path such as /rustwa. The agent service must serve `/agent/api/v1/session` and `/agent/mcp`. The client appends these paths.
+Use HTTPS for DNS names. For a private Tailscale endpoint, use the server's Tailscale IPv4 address and the agent port. Both devices must be in the tailnet and allowed to connect. The server URL may include a base path such as `/rustwa`. The agent service must serve `/agent/api/v1/session` and `/agent/mcp`. The client appends these paths.
 
 Paste manual keys into the local browser form only. The client checks the connection before saving it to `~/.rustwa/agent.json`. Windows protects this file with user-bound DPAPI. On Unix, the file is readable only by the current user. Never pass a key on the command line or paste it into chat.
-
-## Install
-
-Run these commands in the plugin directory.
-
-```sh
-codex plugin marketplace add .
-codex plugin add rustwa@rustwa-local
-```
-
-Start a new task with RustWA selected and ask it to call `list_accounts`. The result contains each connection's account ID, server, status and sending permission. Use `get_session`, `list_chats`, `list_messages` and, when permitted, `send_message` with an optional `account` and `server`. For duplicate connections include the `connection_id`. With no selector the tool uses the active account. A scoped call leaves the active account selected.
-
-For a cloud assistant using a connected computer, install the plugin on the computer executing the task. The assistant needs that computer online and able to reach the RustWA origin.
 
 ## Local server mode
 
