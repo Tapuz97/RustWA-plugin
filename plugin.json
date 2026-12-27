@@ -1,0 +1,26 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "rustwa",
+  "version": "0.1.0",
+  "description": "Connect to a self-hosted RustWA account through its scoped agent endpoint.",
+  "author": { "name": "RustWA" },
+  "license": "MIT",
+  "extensions": {
+    "com.openai": {
+      "requires_local_executor": true,
+      "onboardingSkill": "./skills/rustwa-setup/SKILL.md",
+      "interface": {
+        "displayName": "RustWA",
+        "shortDescription": "Your WhatsApp conversations",
+        "longDescription": "Read recorded conversations from one linked WhatsApp account. Send messages only when the account owner enables sending and authorizes the message.",
+        "developerName": "RustWA",
+        "category": "Productivity",
+        "capabilities": ["Read", "Write"],
+        "brandColor": "#CE422B",
+        "logo": "./assets/rustwa-mark.svg",
+        "composerIcon": "./assets/rustwa-mark.svg",
+        "defaultPrompt": "Check the connection to my RustWA account."
+      }
+    }
+  }
+}

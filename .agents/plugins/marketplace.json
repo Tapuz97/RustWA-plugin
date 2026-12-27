@@ -1,0 +1,12 @@
+{
+  "name": "rustwa-local",
+  "interface": { "displayName": "RustWA" },
+  "plugins": [
+    {
+      "name": "rustwa",
+      "source": { "source": "local", "path": "./" },
+      "policy": { "installation": "AVAILABLE", "authentication": "ON_INSTALL" },
+      "category": "Productivity"
+    }
+  ]
+}
