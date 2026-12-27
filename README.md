@@ -26,7 +26,7 @@ Choose **Login** in **Plugin settings → RustWA** or ask Codex to sign in to Ru
 
 You can also open **Manage accounts** in plugin settings at any time to enter a different URL or manage existing connections.
 
-Sign in on the server and approve the accounts you want to connect. One login can authorize several WhatsApp accounts. RustWA issues a separate credential for each account. Your password stays on the server's login page.
+Sign in on the server and approve the accounts you want to connect. One login can authorize several WhatsApp accounts. RustWA issues a separate credential for each account. Your password stays on the server's login page. Signing in again replaces the previous browser connection for the same account and server on this computer. Separate servers and manual keys stay available.
 
 The URL must end in `/agent/login`. Include the deployment prefix when present. You can also set `RUSTWA_LOGIN_URL` or run one of these commands from the plugin directory to open the server login directly.
 
@@ -39,7 +39,7 @@ python3 client.py setup --login-url https://example.org/rustwa/agent/login
 
 Start a new task with RustWA selected and ask Codex to list your connected accounts and check the active account's status. The `list_accounts` tool returns the account ID, server, connection status and send permission. Check that `get_session` reports `connected` for the intended account. Both checks are read-only.
 
-Use `list_chats` and `list_messages` to read conversations. Use `send_message` only when the account allows sending and you have authorized the recipient and text. Pass `account` and `server` to select a specific account, or include `connection_id` to distinguish duplicate connections. Omitting the selectors uses the active account. A scoped call leaves the active account selected.
+Use `list_chats` and `list_messages` to read conversations. Use `send_message` only when the account allows sending and you have authorized the recipient and text. Pass `account` and `server` to select a specific account, or include `connection_id` to distinguish a manual key from a browser login. Omitting the selectors uses the active account. A scoped call leaves the active account selected.
 
 ## Connect with an existing agent key
 

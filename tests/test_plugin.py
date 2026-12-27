@@ -4,10 +4,11 @@ import threading
 import unittest
 from contextlib import ExitStack
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from urllib.parse import parse_qs, urlencode, urlsplit
 from urllib.request import urlopen
 
+import account_page
 import client
 
 
@@ -95,6 +96,54 @@ class PluginTests(unittest.TestCase):
                 self.assertIn(b"Account connected.", response.read())
             exchange.assert_called_once_with("test")
         self.assertEqual(client.accounts()["accounts"], [entry])
+
+    def test_repeat_login_replaces_only_matching_grant_and_preserves_active(self):
+        original = {"id": "support", "server": SERVER, "connection_id": "first"}
+        duplicate = {**original, "connection_id": "duplicate"}
+        sibling = {**original, "id": "sales"}
+        manual = {"id": "support", "server": SERVER}
+        other_server = {**original, "server": "https://other.example.org/rustwa"}
+        replacement = {**original, "connection_id": "latest"}
+        client.save({"accounts": [manual, original, sibling, other_server, duplicate], "active": 4})
+
+        retired = []
+
+        def revoke(account):
+            saved = client.accounts()
+            self.assertEqual(saved["accounts"][saved["active"]], replacement)
+            self.assertNotIn(account, saved["accounts"])
+            retired.append(account)
+
+        self.assertTrue(account_page.save_connections(client.accounts, client.save, revoke, [replacement]))
+        saved = client.accounts()
+        self.assertCountEqual(saved["accounts"], [manual, replacement, sibling, other_server])
+        self.assertEqual(saved["accounts"][saved["active"]], replacement)
+        self.assertCountEqual(retired, [original, duplicate])
+
+    def test_repeat_login_keeps_manual_default(self):
+        manual = {"id": "business", "server": "https://other.example.org/rustwa"}
+        original = {"id": "business", "server": SERVER, "connection_id": "first"}
+        replacement = {**original, "connection_id": "latest"}
+        client.save({"accounts": [manual, original], "active": 0})
+        revoke = Mock()
+        self.assertTrue(account_page.save_connections(client.accounts, client.save, revoke, [replacement]))
+        saved = client.accounts()
+        self.assertCountEqual(saved["accounts"], [manual, replacement])
+        self.assertEqual(saved["accounts"][saved["active"]], manual)
+        revoke.assert_called_once_with(original)
+
+    def test_failed_cleanup_does_not_revoke_the_new_login(self):
+        original = {"id": "support", "server": SERVER, "connection_id": "first"}
+        replacement = {**original, "connection_id": "latest"}
+        client.save({"accounts": [original], "active": 0})
+        with patch.object(client.BrowserLogin, "exchange", return_value=[replacement]), \
+                patch.object(client, "revoke", side_effect=client.RustWAError("Unavailable")) as revoke:
+            params = parse_qs(self.browser_destination("login").query)
+            callback = params["redirect_uri"][0] + "?" + urlencode({"state": params["state"][0], "code": "test"})
+            with urlopen(callback, timeout=2) as response:
+                self.assertIn(b"Account connected.", response.read())
+            revoke.assert_called_once_with(original)
+        self.assertEqual(client.accounts()["accounts"], [replacement])
 
     def test_login_without_url_opens_account_manager(self):
         destination = self.browser_destination("login")

@@ -82,6 +82,52 @@ def _identity(account):
     return json.dumps(identity)
 
 
+def _account_slot(account):
+    # A browser login rotates the credential ID, not the account it authorizes.
+    server = urlsplit(account["server"])
+    return (server.scheme, server.netloc.lower(), server.path.rstrip("/"),
+            account["id"], bool(account.get("connection_id")))
+
+
+def save_connections(load, save, revoke, entries):
+    """Replace only the granted accounts and retire their old browser keys after saving."""
+    config = load()
+    accounts = config["accounts"]
+    active = accounts[config["active"]] if config["active"] is not None else None
+    replacements = {_account_slot(entry): entry for entry in entries}
+    updated = []
+    retired = []
+    for account in accounts:
+        slot = _account_slot(account)
+        replacement = replacements.get(slot)
+        if replacement is None:
+            updated.append(account)
+            continue
+        if replacement not in updated:
+            updated.append(replacement)
+        if account is active:
+            active = replacement
+        if account.get("connection_id") and account["connection_id"] != replacement["connection_id"]:
+            retired.append(account)
+    updated.extend(entry for entry in entries if entry not in updated)
+    if active is None or not entries[0].get("connection_id"):
+        active = entries[0]
+    config["accounts"] = updated
+    config["active"] = updated.index(active)
+    if entries[0].get("connection_id"):
+        config["login_url"] = entries[0]["server"] + "/agent/login"
+    save(config)
+
+    cleaned = True
+    for account in retired:
+        try:
+            revoke(account)
+        except Exception:
+            # A cleanup failure must never roll back an already saved sign-in.
+            cleaned = False
+    return cleaned
+
+
 def _account_row(account, active):
     name = escape(account.get("display_name") or account["id"])
     if name != escape(account["id"]):
@@ -160,23 +206,10 @@ def open_accounts(load, save, check, origin, key, initial_server="", *,
     notice = ""
 
     def connect(entries):
-        config = load()
-        accounts = config["accounts"]
-        for account in entries:
-            match = next((i for i, item in enumerate(accounts)
-                          if _identity(item) == _identity(account)), None)
-            if match is None:
-                match = len(accounts)
-                accounts.append(account)
-            else:
-                accounts[match] = account
-            if config["active"] is None or not account.get("connection_id"):
-                config["active"] = match
-        if entries[0].get("connection_id"):
-            config["login_url"] = entries[0]["server"] + "/agent/login"
-        save(config)
+        cleaned = save_connections(load, save, revoke, entries)
         if completion:
             completion.set()
+        return cleaned
 
     class Accounts(BaseHTTPRequestHandler):
         timeout = 8
@@ -241,7 +274,7 @@ def open_accounts(load, save, check, origin, key, initial_server="", *,
             try:
                 entries = attempt.exchange(code)
                 try:
-                    connect(entries)
+                    cleaned = connect(entries)
                 except Exception:
                     for account in entries:
                         revoke(account)
@@ -253,6 +286,8 @@ def open_accounts(load, save, check, origin, key, initial_server="", *,
             status = "Account connected." if count == 1 else f"{count} accounts connected."
             # A refresh should display the result without replaying the one-use callback.
             notice = status + " You can return to Codex."
+            if not cleaned:
+                notice += " An older key could not be revoked. Check Agent keys on the RustWA server."
             self.send_response(303)
             self.send_header("Location", path)
             self.send_header("Cache-Control", "no-store")
