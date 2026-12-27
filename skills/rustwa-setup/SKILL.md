@@ -3,8 +3,8 @@ name: rustwa-setup
 description: Connect this computer to a self-hosted RustWA server, change the server address, or replace a revoked agent key using the local sign-in page.
 ---
 
-Use the selected computer's local plugin directory, two directories above this skill. Ask for the RustWA server origin if it is missing. Never ask for an agent key in chat. Confirm the intended server with the user before requesting a key.
+Call the RustWA `manage_accounts` tool on the computer running this plugin. It opens the local account page. The user can connect, select or disconnect an account there. Keep keys out of chat and tool arguments.
 
-Run `python3 client.py setup --server <origin>` from the plugin root, passing the origin as a single argument. The process opens a local browser form. Have the user paste their key from RustWA Settings → Accounts → Agent keys there. The terminal prints the local URL if the browser did not open. If the agent runs on a different machine, perform setup on that computer.
+For sign-in, use the server address and key from RustWA Settings → Accounts → Agent key. Use the HTTPS origin for access outside the tailnet. Enter the key only in the local form.
 
-After success, reload the plugin or start a fresh task. Check `get_session` and report the account ID and connection state. For a revoked key, repeat sign-in with the replacement.
+After sign-in, start a fresh task if the tools are missing. Check `get_session` and report the account ID and connection state. For a revoked key, repeat sign-in with the replacement.

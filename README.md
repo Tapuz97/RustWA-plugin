@@ -1,14 +1,14 @@
 # RustWA for Codex
 
-The plugin connects a local Codex executor to one account on a self-hosted RustWA server. It requires Python 3.10 or later available as `python3`. On Windows, use the Python launcher or a Python installation with a working `python3` command.
+The plugin connects a local Codex executor to a self-hosted RustWA server. It stores multiple connections and uses one active account at a time. It requires Python 3.10 or later available as `python3`.
 
 ## Sign in
 
-In RustWA, select the account under **Settings → Accounts → Agent keys**. Generate a read-only key or reveal an existing key. From this directory on the computer running Codex, run one of these commands with your server's origin.
+In RustWA, select the account under **Settings → Accounts → Agent key**. Generate a read-only key or reveal an existing key. In the installed plugin choose **Manage accounts**, or ask Codex to open RustWA account settings. Sign in, switch accounts or disconnect in the local browser. For manual setup, run one of these commands from the plugin directory with your server's origin.
 
 ```sh
 python3 client.py setup --server https://rustwa.example.org
-python3 client.py setup --server http://100.64.0.10:18093
+python3 client.py setup --server http://100.64.0.10:18095
 ```
 
 Use HTTPS for DNS names. For a private Tailscale endpoint, use the server's Tailscale IPv4 address and the agent port. Both devices must be in the tailnet and allowed to connect. The origin is the dedicated agent service, which must serve `/agent/api/v1/session` and `/agent/mcp`. The client appends these paths.
