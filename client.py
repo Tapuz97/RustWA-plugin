@@ -29,11 +29,12 @@ def origin(value):
     url = urlsplit(value)
     if (
         not url.hostname or url.username is not None or url.password is not None
-        or url.path not in ("", "/") or url.query or url.fragment
+        or not re.fullmatch(r"(?:/[a-zA-Z0-9_-]+)*/?", url.path)
+        or url.query or url.fragment
         or not re.fullmatch(r"[a-zA-Z0-9.\-:\[\]]+", url.netloc)
         or url.port == 0
     ):
-        raise ValueError("Supply a server origin without a path, credentials or query.")
+        raise ValueError("Enter a server URL with an optional base path and no credentials or query.")
     if url.scheme == "http":
         try:
             address = ipaddress.ip_address(url.hostname)
@@ -45,7 +46,7 @@ def origin(value):
                 raise ValueError("HTTP requires loopback or a Tailscale IPv4 address.")
     elif url.scheme != "https":
         raise ValueError("Use HTTPS or private HTTP.")
-    return f"{url.scheme}://{url.netloc}"
+    return f"{url.scheme}://{url.netloc}{url.path.rstrip('/')}"
 
 
 def key(value):
@@ -71,7 +72,7 @@ def request(server, path, token=None, message=None, session=None, version=None):
         headers["Content-Type"] = "application/json"
         body = json.dumps(message).encode()
     try:
-        connection.request("POST" if body else "GET", path, body, headers)
+        connection.request("POST" if body else "GET", url.path.rstrip("/") + path, body, headers)
         response = connection.getresponse()
         if response.status in (401, 403):
             raise RustWAError("Access denied. Check the server and sign in with an active key.")
@@ -313,7 +314,7 @@ class Plugin:
             self.initialize = message
             return {
                 "protocolVersion": "2025-11-25",
-                "serverInfo": {"name": "RustWA", "version": "0.2.0"},
+                "serverInfo": {"name": "RustWA", "version": "0.2.1"},
                 "capabilities": {"tools": {}, "experimental": {"openai/settings": SETTINGS}},
             }
         if method == "ping":

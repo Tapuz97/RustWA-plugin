@@ -4,14 +4,14 @@ The plugin connects a local Codex executor to a self-hosted RustWA server. It st
 
 ## Sign in
 
-In RustWA, select the account under **Settings → Accounts → Agent key**. Generate a read-only key or reveal an existing key. In the installed plugin choose **Manage accounts**, or ask Codex to open RustWA account settings. Sign in, switch accounts or disconnect in the local browser. For manual setup, run one of these commands from the plugin directory with your server's origin.
+In RustWA, select the account under **Settings → Accounts → Agent key**. Generate a read-only key or reveal an existing key. In the installed plugin choose **Manage accounts**, or ask Codex to open RustWA account settings. Sign in, switch accounts or disconnect in the local browser. For manual setup, run one of these commands from the plugin directory with your server's base URL.
 
 ```sh
-python3 client.py setup --server https://rustwa.example.org
+python3 client.py setup --server https://example.org/rustwa
 python3 client.py setup --server http://100.64.0.10:18095
 ```
 
-Use HTTPS for DNS names. For a private Tailscale endpoint, use the server's Tailscale IPv4 address and the agent port. Both devices must be in the tailnet and allowed to connect. The origin is the dedicated agent service, which must serve `/agent/api/v1/session` and `/agent/mcp`. The client appends these paths.
+Use HTTPS for DNS names. For a private Tailscale endpoint, use the server's Tailscale IPv4 address and the agent port. Both devices must be in the tailnet and allowed to connect. The server URL may include a base path such as /rustwa. The agent service must serve `/agent/api/v1/session` and `/agent/mcp`. The client appends these paths.
 
 Paste the key into the local browser form. The client checks the connection before saving it to `~/.rustwa/agent.json`. Windows protects this file with user-bound DPAPI. On Unix, the file is readable only by the current user. Never pass a key on the command line or paste it into chat.
 
