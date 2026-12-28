@@ -71,3 +71,9 @@ codex mcp add rustwa-agent -- python3 "$PWD/client.py" serve
 ## Disconnect
 
 Open **Manage accounts** to switch the active account or disconnect a saved connection. Choose **Disconnect** on an account to revoke its browser-issued credential and forget it locally. Other accounts from the same login remain connected. For a manual key, disconnecting removes the local copy. Revoke the manual key in RustWA to cut off access on all devices that use it. Run `python3 client.py logout` to disconnect all accounts on this computer. The trusted local mode reads the current key on each request.
+
+## Maintenance
+
+The client uses the Python standard library. Dependabot checks the pinned GitHub Actions for updates daily and proposes changes by pull request.
+
+[Check RustWA compatibility](https://github.com/Tapuz97/RustWA-plugin/actions/workflows/refresh.yml) runs daily at 04:37 UTC and can also be started manually on main. It runs the offline tests and checks public server source at a single RustWA revision for expected routes and tool names. It never starts RustWA, connects to WhatsApp or modifies a deployment. A failure calls for reviewing the server changes and the client together. Passing this check does not establish that response formats or a particular deployment are compatible.
