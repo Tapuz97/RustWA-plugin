@@ -1,4 +1,4 @@
-# RustWA plugin for Codex
+# RustWA plugin
 
 Use this plugin to read WhatsApp conversations, draft replies and send authorized messages through a self-hosted [RustWA server and dashboard](https://github.com/Tapuz97/RustWA). You can connect multiple accounts and select one for each request.
 
@@ -6,7 +6,24 @@ Use this plugin to read WhatsApp conversations, draft replies and send authorize
 
 If someone already hosts RustWA for you, ask them for the login URL. If you host it yourself, follow the [server setup](https://github.com/Tapuz97/RustWA#quick-start), [link a WhatsApp account](https://github.com/Tapuz97/RustWA#link-a-whatsapp-account) and [configure plugin access](https://github.com/Tapuz97/RustWA#account-keys-and-the-rustwa-plugin). In the dashboard, open **Settings → Deployment → Plugin logins** to assign accounts and choose which can send messages.
 
-## Install
+## Choose a local client
+
+Use one registration per client. Each manifest starts the same local Python 3.10+ bridge over stdio. Python must be available as `python3`. Use a trusted computer with a browser for account setup. No hosted bridge or credentials are included.
+
+| Client | Manifest | Local setup |
+| --- | --- | --- |
+| [Codex and Agent Plugins](https://developers.openai.com/plugins/build/plugins) | `plugin.json` and `mcp.json` | Follow the Codex steps below. A compatibility manifest is in `.codex-plugin/`. |
+| [Claude Code](https://code.claude.com/docs/en/plugins/manifest-reference) | `.claude-plugin/plugin.json` | Start Claude Code with `claude --plugin-dir /absolute/path/to/RustWA-plugin`. |
+| [Cursor plug-in format](https://cursor.com/docs/plugins/building) | `.cursor-plugin/plugin.json` | Use a marketplace that reads the Cursor manifest and expands `${CURSOR_PLUGIN_ROOT}`. |
+| [Gemini CLI](https://geminicli.com/docs/extensions/reference/) | `gemini-extension.json` | From the checkout, use `gemini extensions link .` for local development. |
+
+If your client cannot expand the plugin path, register the stdio command `python3 /absolute/path/to/RustWA-plugin/client.py serve` directly. Direct MCP registration only exposes tools. Skill discovery and settings panels depend on the host. Ask for the `login` or `manage_accounts` tool when no settings panel is available.
+
+Clients running as the same OS user share the existing RustWA account file. Only enable this plugin in clients you trust with those accounts. Tool results are visible to the calling assistant. Approve each recipient and exact message before sending. Disconnecting an account affects other clients using that file.
+
+CI verifies the manifests and simulates their path substitutions for an isolated MCP handshake and tool listing. It does not install the host applications or sign in to a live account.
+
+## Install in Codex
 
 On the computer running Codex, install Git, the Codex CLI and Python 3.10 or later available as `python3`. Clone the plugin into a directory you plan to keep, since Codex uses it as the local marketplace source.
 

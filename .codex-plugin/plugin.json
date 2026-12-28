@@ -1,0 +1,28 @@
+{
+  "name": "rustwa",
+  "description": "Connect local assistants to WhatsApp accounts on a self-hosted RustWA server.",
+  "version": "0.3.5",
+  "author": {
+    "name": "RustWA"
+  },
+  "license": "MIT",
+  "requires_local_executor": true,
+  "onboardingSkill": "./skills/rustwa-setup/SKILL.md",
+  "interface": {
+    "displayName": "RustWA",
+    "shortDescription": "Your WhatsApp conversations",
+    "longDescription": "Read recorded conversations across your linked WhatsApp accounts. Send messages only with your authorization and the selected account\u2019s send permission.",
+    "developerName": "RustWA",
+    "category": "Productivity",
+    "capabilities": [
+      "Read",
+      "Write"
+    ],
+    "brandColor": "#CE422B",
+    "logo": "./assets/rustwa-mark.svg",
+    "composerIcon": "./assets/rustwa-mark.svg",
+    "defaultPrompt": "Log in to RustWA using the configured server."
+  },
+  "skills": "./skills/",
+  "mcpServers": "./mcp.json"
+}

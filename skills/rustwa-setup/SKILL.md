@@ -7,6 +7,6 @@ When the user asks to sign in, call the RustWA `login` tool with no arguments. I
 
 If the URL is missing, `login` opens the local account manager. Ask the user to enter the server’s HTTPS login URL, including the deployment prefix and `/agent/login`, and choose **Login**.
 
-The user can always open **Manage accounts** in plugin settings. Call `manage_accounts` to enter a different login URL, switch or disconnect accounts, or use an existing agent key on an older server.
+In clients with RustWA plugin settings, the user can also open **Manage accounts** there. Call `manage_accounts` to enter a different login URL, switch or disconnect accounts, or use an existing agent key on an older server.
 
 After the user completes sign-in, call `list_accounts` and report the connected accounts and their status. For a revoked connection, use `login` again.

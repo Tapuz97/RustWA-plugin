@@ -589,7 +589,7 @@ class Plugin:
             self.initialize = message
             return {
                 "protocolVersion": "2025-11-25",
-                "serverInfo": {"name": "RustWA", "version": "0.3.4"},
+                "serverInfo": {"name": "RustWA", "version": "0.3.5"},
                 "capabilities": {"tools": {}, "experimental": {"openai/settings": SETTINGS}},
             }
         if method == "ping":

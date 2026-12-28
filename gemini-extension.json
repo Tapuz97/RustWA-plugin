@@ -1,0 +1,14 @@
+{
+  "name": "rustwa",
+  "description": "Connect local assistants to WhatsApp accounts on a self-hosted RustWA server.",
+  "version": "0.3.5",
+  "mcpServers": {
+    "rustwa": {
+      "command": "python3",
+      "args": [
+        "${extensionPath}/client.py",
+        "serve"
+      ]
+    }
+  }
+}
